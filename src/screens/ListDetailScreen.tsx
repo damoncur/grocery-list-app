@@ -9,9 +9,14 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  ExpoSpeechRecognitionModule,
+  useSpeechRecognitionEvent,
+} from 'expo-speech-recognition';
 import { GroceryItem, GroceryList } from '../types';
 import { loadLists, saveLists } from '../storage/listStorage';
 import EmptyState from '../components/EmptyState';
@@ -36,6 +41,30 @@ export default function ListDetailScreen({
   const [allLists, setAllLists] = useState<GroceryList[]>([]);
   const [newItemName, setNewItemName] = useState('');
   const [hideCompleted, setHideCompleted] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+
+  // Speech recognition event handlers
+  useSpeechRecognitionEvent('start', () => {
+    setIsListening(true);
+  });
+
+  useSpeechRecognitionEvent('end', () => {
+    setIsListening(false);
+  });
+
+  useSpeechRecognitionEvent('result', (event) => {
+    if (event.isFinal && list) {
+      const transcript = event.results[0]?.transcript ?? '';
+      addItemsFromVoice(transcript);
+    }
+  });
+
+  useSpeechRecognitionEvent('error', (event) => {
+    setIsListening(false);
+    if (event.error !== 'no-speech') {
+      Alert.alert('Voice Error', event.message || 'Could not recognize speech. Please try again.');
+    }
+  });
 
   useFocusEffect(
     useCallback(() => {
@@ -73,6 +102,49 @@ export default function ListDetailScreen({
     };
     await updateList(updatedList);
     setNewItemName('');
+  };
+
+  const addItemsFromVoice = async (transcript: string) => {
+    if (!transcript.trim() || !list) return;
+    // Split by commas, "and", or newlines to support "bananas, milk and eggs"
+    const itemNames = transcript
+      .split(/,|\band\b|\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+
+    if (itemNames.length === 0) return;
+
+    const newItems: GroceryItem[] = itemNames.map((name) => ({
+      id: uuidv4(),
+      name: name.charAt(0).toUpperCase() + name.slice(1),
+      completed: false,
+    }));
+
+    const updatedList = {
+      ...list,
+      items: [...list.items, ...newItems],
+    };
+    await updateList(updatedList);
+  };
+
+  const startListening = async () => {
+    const { granted } =
+      await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+    if (!granted) {
+      Alert.alert(
+        'Permission Required',
+        'Microphone and speech recognition permissions are needed for voice input. Please enable them in your device settings.'
+      );
+      return;
+    }
+    ExpoSpeechRecognitionModule.start({
+      lang: 'en-US',
+      interimResults: false,
+    });
+  };
+
+  const stopListening = () => {
+    ExpoSpeechRecognitionModule.stop();
   };
 
   const toggleItem = async (itemId: string) => {
@@ -244,6 +316,19 @@ export default function ListDetailScreen({
         />
       )}
 
+      {/* Voice listening indicator */}
+      {isListening && (
+        <View style={styles.listeningBar}>
+          <ActivityIndicator size="small" color="#4CAF50" />
+          <Text style={styles.listeningText}>
+            Listening... Say items separated by commas (e.g. "bananas, milk, eggs")
+          </Text>
+          <TouchableOpacity onPress={stopListening} style={styles.stopBtn}>
+            <Text style={styles.stopBtnText}>Stop</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Add item input */}
       <View style={styles.addItemBar}>
         <TextInput
@@ -255,6 +340,16 @@ export default function ListDetailScreen({
           onSubmitEditing={addItem}
           returnKeyType="done"
         />
+        <TouchableOpacity
+          style={[
+            styles.micBtn,
+            isListening && styles.micBtnActive,
+          ]}
+          onPress={isListening ? stopListening : startListening}
+          activeOpacity={0.7}
+        >
+          <Text style={styles.micIcon}>{isListening ? '⏹' : '🎤'}</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={[
             styles.addItemBtn,
@@ -420,5 +515,42 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontWeight: '600',
     fontSize: 15,
+  },
+  micBtn: {
+    backgroundColor: '#f0f0f0',
+    borderRadius: 10,
+    width: 46,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  micBtnActive: {
+    backgroundColor: '#ffebee',
+  },
+  micIcon: {
+    fontSize: 20,
+  },
+  listeningBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#e8f5e9',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  listeningText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#2e7d32',
+  },
+  stopBtn: {
+    backgroundColor: '#e53935',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  stopBtnText: {
+    color: '#fff',
+    fontWeight: '600',
+    fontSize: 13,
   },
 });

@@ -25,6 +25,15 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow Grocery List to use the microphone for voice input.",
+          "speechRecognitionPermission": "Allow Grocery List to use speech recognition to add items by voice."
+        }
+      ]
+    ]
   }
 }
